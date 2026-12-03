@@ -1,0 +1,13 @@
+[project]
+name = "chia-post-quantum-chip"
+version = "0.1.0"
+description = "Proofs of concept for post-quantum custody on Chia with SHRINCS signatures"
+requires-python = ">=3.10, <3.13"
+dependencies = ["chia-blockchain==2.7.6"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["poc"]

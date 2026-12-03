@@ -1,0 +1,31 @@
+import project::pq::{DOMAIN_P2, is_authorized};
+
+// The post-quantum standard puzzle: pay to a delegated puzzle that a SHRINCS key signed.
+//
+// This takes the place of `p2_delegated_puzzle_or_hidden_puzzle` as the inner puzzle of a wallet's
+// coins, CATs, NFTs and DIDs. The key signs the hash of the delegated puzzle for this coin, and
+// the delegated puzzle is run with its solution for the conditions. There's no hidden puzzle,
+// since a hidden puzzle is revealed with a BLS public key, which a quantum computer can forge.
+//
+// The signature isn't part of an aggregate, so a spend can be taken out of its spend bundle and
+// included without the others. A wallet that needs its spends to happen together has to sign
+// conditions that say so (`AssertConcurrentSpend`, or announcements), as offers do.
+fn main(
+    GENESIS_CHALLENGE: Bytes32,
+    PUBLIC_KEY: Bytes,
+    my_coin_id: Bytes32,
+    signature: Bytes,
+    delegated_puzzle: fn(...solution: Any) -> List<Condition>,
+    delegated_solution: Any,
+) -> List<Condition> {
+    assert is_authorized(
+        DOMAIN_P2,
+        GENESIS_CHALLENGE,
+        PUBLIC_KEY,
+        tree_hash(delegated_puzzle),
+        my_coin_id,
+        signature,
+    );
+
+    [AssertMyCoinId { coin_id: my_coin_id }, ...delegated_puzzle(...delegated_solution)]
+}

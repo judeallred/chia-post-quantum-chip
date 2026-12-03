@@ -1,0 +1,54 @@
+import project::pool::{Truths, absorb_pool_reward, pool_reward_id};
+import project::pq::{DOMAIN_POOL_WAITING_ROOM, is_authorized};
+
+// `pool_waitingroom_innerpuz` with a SHRINCS owner key: the inner puzzle of a plot NFT that's
+// leaving a pool.
+//
+// When `spend_type` is nil it absorbs a pool reward, where `p1` is the amount of the reward and
+// `p2` is its height. Otherwise the owner leaves after the relative lock height, where `p1` is
+// the extra data and `p2` is the puzzle hash to leave for, which the owner signs together with
+// `signature`.
+fn main(
+    GENESIS_CHALLENGE: Bytes32,
+    POOL_PUZZLE_HASH: Bytes32,
+    P2_SINGLETON_PUZZLE_HASH: Bytes32,
+    OWNER_PUBLIC_KEY: Bytes,
+    POOL_REWARD_PREFIX: Bytes32,
+    RELATIVE_LOCK_HEIGHT: Int,
+    truths: Truths,
+    spend_type: Int,
+    p1: Any,
+    p2: Any,
+    signature: Bytes,
+) -> List<Condition> {
+    if spend_type == 0 {
+        let reward_amount = unchecked_cast::<Int>(p1);
+        return absorb_pool_reward(
+            POOL_PUZZLE_HASH,
+            truths,
+            reward_amount,
+            pool_reward_id(
+                POOL_REWARD_PREFIX,
+                P2_SINGLETON_PUZZLE_HASH,
+                unchecked_cast::<Int>(p2),
+                reward_amount,
+            ),
+        );
+    }
+
+    let new_puzzle_hash = unchecked_cast::<Bytes32>(p2);
+
+    assert is_authorized(
+        DOMAIN_POOL_WAITING_ROOM,
+        GENESIS_CHALLENGE,
+        OWNER_PUBLIC_KEY,
+        tree_hash([new_puzzle_hash, p1]),
+        truths.coin.my_id,
+        signature,
+    );
+
+    [
+        AssertHeightRelative { height: RELATIVE_LOCK_HEIGHT },
+        CreateCoin { puzzle_hash: new_puzzle_hash, amount: truths.inner.my_amount },
+    ]
+}

@@ -1,0 +1,34 @@
+import project::pq::{DOMAIN_P2, is_authorized};
+
+// The hybrid standard puzzle: pay to a delegated puzzle that both a BLS key and a SHRINCS key
+// signed.
+//
+// It's `p2_shrincs` with an `AggSigMe` condition for the same delegated puzzle. Forging a spend
+// takes breaking both schemes, so the coin is safe from a quantum computer (which breaks BLS)
+// and from a flaw in SHRINCS or in its verifier, which are much newer than BLS.
+fn main(
+    GENESIS_CHALLENGE: Bytes32,
+    BLS_PUBLIC_KEY: PublicKey,
+    SHRINCS_PUBLIC_KEY: Bytes,
+    my_coin_id: Bytes32,
+    signature: Bytes,
+    delegated_puzzle: fn(...solution: Any) -> List<Condition>,
+    delegated_solution: Any,
+) -> List<Condition> {
+    let delegated_puzzle_hash = tree_hash(delegated_puzzle);
+
+    assert is_authorized(
+        DOMAIN_P2,
+        GENESIS_CHALLENGE,
+        SHRINCS_PUBLIC_KEY,
+        delegated_puzzle_hash,
+        my_coin_id,
+        signature,
+    );
+
+    [
+        AssertMyCoinId { coin_id: my_coin_id },
+        AggSigMe { public_key: BLS_PUBLIC_KEY, message: delegated_puzzle_hash },
+        ...delegated_puzzle(...delegated_solution),
+    ]
+}

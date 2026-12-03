@@ -1,0 +1,54 @@
+// What the two pooling puzzles share.
+
+// The truths that version 1.0 of the singleton top layer, which plot NFTs use, passes to the inner
+// puzzle. The singleton asserts the coin id itself, so the inner puzzle can rely on it.
+export struct Truths {
+    coin: CoinTruths,
+    inner: InnerTruths,
+    ...rest: Any,
+}
+
+export struct CoinTruths {
+    my_id: Bytes32,
+    ...my_full_puzzle_hash: Bytes32,
+}
+
+export struct InnerTruths {
+    my_inner_puzzle_hash: Bytes32,
+    ...my_amount: Int,
+}
+
+const HEIGHT_MASK: Int = 340282366920938463463374607431768211455;
+
+// The id of the pool reward coin of a block, whose parent is the reward prefix of the network
+// with the height of the block in its low 128 bits.
+export inline fn pool_reward_id(
+    reward_prefix: Bytes32,
+    p2_singleton_puzzle_hash: Bytes32,
+    height: Int,
+    amount: Int,
+) -> Bytes32 {
+    sha256(
+        ((reward_prefix as Int) | (HEIGHT_MASK & height)) as Bytes
+            + p2_singleton_puzzle_hash
+            + amount as Bytes,
+    )
+}
+
+// Recreates the singleton, and pays a pool reward to the pool.
+export fn absorb_pool_reward(
+    pool_puzzle_hash: Bytes32,
+    truths: Truths,
+    reward_amount: Int,
+    reward_id: Bytes32,
+) -> List<Condition> {
+    [
+        CreateCoin {
+            puzzle_hash: truths.inner.my_inner_puzzle_hash,
+            amount: truths.inner.my_amount,
+        },
+        CreateCoin { puzzle_hash: pool_puzzle_hash, amount: reward_amount },
+        CreatePuzzleAnnouncement { message: reward_id },
+        AssertCoinAnnouncement { id: sha256(reward_id + "$") },
+    ]
+}

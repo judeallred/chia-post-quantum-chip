@@ -1,0 +1,308 @@
+// SHRINCS signature verification, for the SHRINCS BIP draft at revision a5891ec5.
+//
+// This is a port to Rue of Bram Cohen's Chialisp verifier (bramcohen/chialisp-shrincs, Apache-2.0),
+// and follows it function by function so that the two can be reviewed side by side. SHRINCS has a
+// stateful path (FXMSS over WOTS+C, small signatures) and a stateless one (SLH-DSA, 5,777 byte
+// signatures) under the same 48 byte public key. Only SHA-256 is used.
+
+const Z48: Bytes = 0x000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 as Bytes;
+const Z12: Bytes = 0x000000000000000000000000;
+
+// CLVM integers are signed and of variable width, and the integers on the wire are unsigned and
+// big endian. Adding zero puts the result in its canonical form, so that it can be compared.
+fn uint(bytes: Bytes) -> Int {
+    (0x00 + bytes) as Int + 0
+}
+
+fn be(n: Int, size: Int) -> Bytes {
+    let pad = Z12 + n as Bytes;
+    pad[pad.length - size..]
+}
+
+fn byte_at(data: Bytes, i: Int) -> Int {
+    uint(data[i..i + 1])
+}
+
+fn prefix(height: Int, index: Int, kind: Int) -> Bytes {
+    be(height, 1) + be(index, 8) + be(kind, 1)
+}
+
+fn address(prefix: Bytes, w1: Int, w2: Int, w3: Int) -> Bytes {
+    prefix + be(w1, 4) + be(w2, 4) + be(w3, 4)
+}
+
+fn thash(seed: Bytes, address: Bytes, data: Bytes) -> Bytes {
+    sha256(seed + Z48 + address + data)[..16]
+}
+
+fn nibble(data: Bytes, i: Int) -> Int {
+    let byte = byte_at(data, i >> 1);
+    if i & 1 == 1 {
+        byte & 15
+    } else {
+        byte >> 4
+    }
+}
+
+fn nibble_sum(data: Bytes, i: Int, sum: Int) -> Int {
+    if i == 32 {
+        return sum;
+    }
+    nibble_sum(data, i + 1, sum + nibble(data, i))
+}
+
+// Completes a WOTS chain from the signature's digit through hash index 14.
+fn chain(
+    seed: Bytes,
+    prefix: Bytes,
+    keypair: Int,
+    chain_index: Int,
+    step: Int,
+    node: Bytes,
+) -> Bytes {
+    if step == 15 {
+        return node;
+    }
+    chain(
+        seed,
+        prefix,
+        keypair,
+        chain_index,
+        step + 1,
+        thash(seed, address(prefix, keypair, chain_index, step), node),
+    )
+}
+
+fn wots(
+    seed: Bytes,
+    prefix: Bytes,
+    keypair: Int,
+    sig: Bytes,
+    digits: Bytes,
+    count: Int,
+    i: Int,
+    tips: Bytes,
+) -> Bytes {
+    if i == count {
+        return tips;
+    }
+    wots(
+        seed,
+        prefix,
+        keypair,
+        sig,
+        digits,
+        count,
+        i + 1,
+        tips + chain(seed, prefix, keypair, i, nibble(digits, i), sig[i * 16..(i + 1) * 16]),
+    )
+}
+
+// Merkle paths for the stateless XMSS trees and for FORS (which uses a global index).
+fn merkle(
+    seed: Bytes,
+    prefix: Bytes,
+    keypair: Int,
+    height: Int,
+    limit: Int,
+    index: Int,
+    auth: Bytes,
+    node: Bytes,
+) -> Bytes {
+    if height == limit {
+        return node;
+    }
+    let sibling = auth[height * 16..(height + 1) * 16];
+    merkle(
+        seed,
+        prefix,
+        keypair,
+        height + 1,
+        limit,
+        index >> 1,
+        auth,
+        thash(
+            seed,
+            address(prefix, keypair, height + 1, index >> 1),
+            if index & 1 == 1 {
+                sibling + node
+            } else {
+                node + sibling
+            },
+        ),
+    )
+}
+
+// The stateful addresses put the height and index of the node in the prefix instead.
+fn fxmss_path(
+    seed: Bytes,
+    height: Int,
+    index: Int,
+    auth: Bytes,
+    offset: Int,
+    node: Bytes,
+) -> Bytes {
+    if height == 255 {
+        return node;
+    }
+    let sibling = auth[offset..offset + 16];
+    fxmss_path(
+        seed,
+        height + 1,
+        index >> 1,
+        auth,
+        offset + 16,
+        thash(
+            seed,
+            prefix(height + 1, index >> 1, 18) + Z12,
+            if index & 1 == 1 {
+                sibling + node
+            } else {
+                node + sibling
+            },
+        ),
+    )
+}
+
+// Returns the root of the stateful tree that the signature commits to.
+fn stateful(
+    seed: Bytes,
+    sl_root: Bytes,
+    sf_root: Bytes,
+    msg: Bytes,
+    sig: Bytes,
+    height: Int,
+) -> Bytes {
+    let depth = 255 - height;
+    let index_size = if depth > 64 {
+        8
+    } else {
+        (depth + 7) >> 3
+    };
+    let start = 17 + index_size;
+    let index = uint(sig[17..start]);
+
+    assert sig.length == start + 514 + depth * 16;
+    assert (
+        1
+            << (
+                if depth > 64 {
+                    64
+                } else {
+                    depth
+                }
+            )
+    ) > index;
+
+    let r = sig[1..17];
+    let leaf = be(height, 1) + be(index, 8);
+    let digest = sha256(
+        r + seed + sha256(r + seed + sf_root + leaf + 0x0000 + sl_root + msg) + leaf,
+    );
+    let digits = sha256(
+        seed + Z48 + prefix(height, index, 22) + digest + 0x00000000 + sig[start..start + 2],
+    )[..16];
+
+    assert nibble_sum(digits, 0, 0) == 240;
+
+    let tips = wots(
+        seed,
+        prefix(height, index, 16),
+        0,
+        sig[start + 2..start + 514],
+        digits,
+        32,
+        0,
+        nil,
+    );
+    let node = thash(seed, prefix(height, index, 17) + Z12, tips);
+    fxmss_path(seed, height, index, sig[start + 514..], 0, node)
+}
+
+// FORS reads ten 13 bit indices from the leading 130 bits of the digest.
+fn fors(seed: Bytes, tree: Int, leaf: Int, sig: Bytes, digest: Int, i: Int, roots: Bytes) -> Bytes {
+    if i == 10 {
+        return thash(seed, address(prefix(0, tree, 4), leaf, 0, 0), roots);
+    }
+    let index = i * 8192 + ((digest >> (13 * (9 - i))) & 8191);
+    let start = i * 224;
+    let node = thash(seed, address(prefix(0, tree, 3), leaf, 0, index), sig[start..start + 16]);
+    let root = merkle(
+        seed,
+        prefix(0, tree, 3),
+        leaf,
+        0,
+        13,
+        index,
+        sig[start + 16..start + 224],
+        node,
+    );
+    fors(seed, tree, leaf, sig, digest, i + 1, roots + root)
+}
+
+fn hypertree(seed: Bytes, sig: Bytes, layer: Int, tree: Int, leaf: Int, msg: Bytes) -> Bytes {
+    if layer == 5 {
+        return msg;
+    }
+    let checksum = 480 - nibble_sum(msg, 0, 0);
+    let digits = msg + be(checksum << 4, 2);
+    let start = layer * 704;
+    let tips = wots(
+        seed,
+        prefix(layer, tree, 0),
+        leaf,
+        sig[start..start + 560],
+        digits,
+        35,
+        0,
+        nil,
+    );
+    let node = thash(seed, address(prefix(layer, tree, 1), leaf, 0, 0), tips);
+    let root = merkle(
+        seed,
+        prefix(layer, tree, 2),
+        0,
+        0,
+        9,
+        leaf,
+        sig[start + 560..start + 704],
+        node,
+    );
+    hypertree(seed, sig, layer + 1, tree >> 9, tree & 511, root)
+}
+
+// Returns the root of the stateless hypertree that the signature commits to.
+fn stateless(seed: Bytes, sl_root: Bytes, sf_root: Bytes, msg: Bytes, sig: Bytes) -> Bytes {
+    assert sig.length == 5777;
+
+    let r = sig[1..17];
+    let digest = sha256(
+        r + seed + sha256(r + seed + sl_root + 0x0000 + sf_root + msg) + 0x00000000,
+    );
+    let tree = uint(digest[17..22]) & 68719476735;
+    let leaf = uint(digest[22..24]) & 511;
+    let fors_digest = uint(digest[..17]) >> 6;
+    let root = fors(seed, tree, leaf, sig[17..2257], fors_digest, 0, nil);
+    hypertree(seed, sig[2257..], 0, tree, leaf, root)
+}
+
+// Whether `signature` is a SHRINCS signature of the 32 byte `message` by the 48 byte `public_key`
+// (`pk_seed || sl_root || sf_root`). The message is signed as it is, with an empty context. This
+// raises if an argument isn't an atom or has the wrong length, as it does for most signatures that
+// aren't valid, and callers are expected to assert the result.
+export fn shrincs_verify(public_key: Bytes, message: Bytes, signature: Bytes) -> Bool {
+    assert public_key.length == 48;
+    assert message.length == 32;
+    assert signature.length > 0;
+
+    let seed = public_key[..16];
+    let sl_root = public_key[16..32];
+    let sf_root = public_key[32..48];
+    let height = byte_at(signature, 0);
+
+    if height == 255 {
+        stateless(seed, sl_root, sf_root, message, signature) == sl_root
+    } else {
+        stateful(seed, sl_root, sf_root, message, signature, height) == sf_root
+    }
+}

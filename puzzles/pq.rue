@@ -1,0 +1,39 @@
+// What the puzzles of this CHIP share: the message that a SHRINCS key signs to authorize a spend.
+
+import project::shrincs::shrincs_verify;
+
+// The message that authorizes `payload` for one coin on one network. A SHRINCS signature is part
+// of the solution, where anyone can read it, so the message commits to everything that the
+// `AGG_SIG_ME` condition does for a BLS signature: the coin, and the network's genesis challenge.
+// The domain separates the puzzles of this CHIP from each other, and from other uses of the key.
+export inline fn spend_message(
+    domain: Bytes,
+    payload: Bytes32,
+    coin_id: Bytes32,
+    genesis_challenge: Bytes32,
+) -> Bytes32 {
+    sha256(domain + payload + coin_id + genesis_challenge)
+}
+
+// Whether `signature` authorizes `payload` for the coin, which callers are expected to assert.
+// The caller also has to make sure that `coin_id` is the coin being spent, such as with an
+// `AssertMyCoinId` condition.
+export fn is_authorized(
+    domain: Bytes,
+    genesis_challenge: Bytes32,
+    public_key: Bytes,
+    payload: Bytes32,
+    coin_id: Bytes32,
+    signature: Bytes,
+) -> Bool {
+    shrincs_verify(
+        public_key,
+        spend_message(domain, payload, coin_id, genesis_challenge),
+        signature,
+    )
+}
+
+export const DOMAIN_P2: Bytes = "CHIP-PQ1:p2";
+export const DOMAIN_MEMBER: Bytes = "CHIP-PQ1:member";
+export const DOMAIN_POOL_MEMBER: Bytes = "CHIP-PQ1:pool-member";
+export const DOMAIN_POOL_WAITING_ROOM: Bytes = "CHIP-PQ1:pool-waiting-room";

@@ -1,0 +1,8 @@
+import project::shrincs::shrincs_verify;
+
+// The SHRINCS verifier as a program of its own, with the same interface as `verify.clsp` in
+// bramcohen/chialisp-shrincs: it returns nil for a valid signature, and raises otherwise.
+fn main(public_key: Bytes, message: Bytes, signature: Bytes) -> nil {
+    assert shrincs_verify(public_key, message, signature);
+    nil
+}

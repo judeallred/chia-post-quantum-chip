@@ -1,0 +1,10 @@
+[compiler]
+version = "0.13.1"
+entrypoint = "puzzles"
+# Mainnet rejects some long operands until hard fork 2. Programs built for that are valid after it too.
+operand_limits = true
+
+[formatter]
+max_width = 100
+indent_width = 4
+single_quote = false
