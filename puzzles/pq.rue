@@ -35,5 +35,6 @@ export fn is_authorized(
 
 export const DOMAIN_P2: Bytes = "CHIP-PQ1:p2";
 export const DOMAIN_MEMBER: Bytes = "CHIP-PQ1:member";
+export const DOMAIN_MEMBER_PUZZLE: Bytes = "CHIP-PQ1:member-puzzle";
 export const DOMAIN_POOL_MEMBER: Bytes = "CHIP-PQ1:pool-member";
 export const DOMAIN_POOL_WAITING_ROOM: Bytes = "CHIP-PQ1:pool-waiting-room";

@@ -12,9 +12,18 @@ from chia.wallet.puzzles.p2_delegated_puzzle_or_hidden_puzzle import puzzle_for_
 from chia_rs import G1Element, PrivateKey
 from chia_rs.sized_bytes import bytes32
 
-from pqchip import puzzles
+from chia.wallet.puzzles.custody.custody_architecture import (
+    DelegatedPuzzleAndSolution,
+    MofN,
+    ProvenSpend,
+    PuzzleWithRestrictions,
+)
+
+from pqchip import delay, puzzles
+from pqchip.consensus import NewPlotAuthorization, RegisteredPlotAuthorization, RegistryProof, block_message
 from pqchip.keys import DOMAIN_MEMBER, ShrincsKey, derive_seed, spend_message
 from pqchip.spend import p2_message, p2_solution
+from pqchip.vault import ShrincsMember, ShrincsMofNMember
 
 BLOCK_COST = 11_000_000_000
 BYTE_COST = 12_000
@@ -84,12 +93,96 @@ def main() -> None:
         )
     )
 
+    vault_costs(master_seed, delegated_puzzle)
+
     print()
     print("| Puzzle | Bytes | Tree hash |")
     print("| --- | ---: | --- |")
     for name in puzzles.NAMES:
         program = puzzles.load(name)
         print(f"| `{name}` | {len(bytes(program)):,} | `{program.get_tree_hash().hex()}` |")
+
+    consensus_sizes(key)
+
+
+def vault_costs(master_seed: bytes, delegated_puzzle: Program) -> None:
+    """A 2 of 3 vault: three `shrincs_member` puzzles under the m of n puzzle of CHIP-0043,
+    against one `shrincs_m_of_n_member`."""
+    keys = [ShrincsKey.from_seed(derive_seed(master_seed, 1, index)) for index in range(3)]
+    message = spend_message(DOMAIN_MEMBER, delegated_puzzle.get_tree_hash(), COIN_ID, GENESIS)
+    signatures = [key.sign_with_counter(message, 0) for key in keys]
+    delegated = DelegatedPuzzleAndSolution(puzzle=delegated_puzzle, solution=Program.to(None))
+
+    members = [
+        PuzzleWithRestrictions(
+            nonce=index, restrictions=[], puzzle=ShrincsMember(genesis_challenge=GENESIS, public_key=key.public_key)
+        )
+        for index, key in enumerate(keys)
+    ]
+    m_of_n = MofN(m=2, members=members)
+    separate = PuzzleWithRestrictions(nonce=0, restrictions=[], puzzle=m_of_n)
+    proven = {
+        members[index].puzzle_hash(_top_level=False): ProvenSpend(
+            puzzle_reveal=members[index].puzzle_reveal(_top_level=False),
+            solution=members[index].solve([], [], members[index].puzzle.solve(COIN_ID, signatures[index])),  # type: ignore[attr-defined]
+        )
+        for index in (0, 1)
+    }
+    print(
+        row(
+            "2 of 3 vault, three `shrincs_member`",
+            separate.puzzle_reveal(),
+            separate.solve([], [], m_of_n.solve(proven), delegated),
+            CREATE_COIN_COST,
+        )
+    )
+
+    member = ShrincsMofNMember(genesis_challenge=GENESIS, m=2, public_keys=[key.public_key for key in keys])
+    combined = PuzzleWithRestrictions(nonce=0, restrictions=[], puzzle=member)
+    print(
+        row(
+            "2 of 3 vault, one `shrincs_m_of_n_member`",
+            combined.puzzle_reveal(),
+            combined.solve([], [], member.solve(COIN_ID, {0: signatures[0], 1: signatures[1]}), delegated),
+            CREATE_COIN_COST,
+        )
+    )
+
+
+def consensus_sizes(key: ShrincsKey) -> None:
+    """What the consensus CHIP adds to a block, and how the delay function's two directions compare."""
+    import time
+
+    from chia_rs import AugSchemeMPL
+
+    message = block_message(bytes32(b"\x01" * 32), bytes32(b"\x02" * 32), GENESIS)
+    signatures = {
+        "stateful, counter 0": key.sign_with_counter(message, 0),
+        "stateful, counter 255": key.sign_with_counter(message, 255),
+        "stateless": key.sign_stateless(message),
+    }
+    local, farmer = AugSchemeMPL.key_gen(b"\x01" * 32).get_g1(), AugSchemeMPL.key_gen(b"\x02" * 32).get_g1()
+    # A registry of a million farmer keys is 20 levels deep.
+    proof = RegistryProof([(bytes32(bytes(32)), False)] * 20)
+
+    print()
+    print("| Farmer's signature | Today (BLS) | New plot | Registered plot of today |")
+    print("| --- | ---: | ---: | ---: |")
+    for name, signature in signatures.items():
+        new = NewPlotAuthorization(key.public_key, signature).size()
+        registered = RegisteredPlotAuthorization(local, farmer, key.public_key, proof, signature).size()
+        # Today: the plot key, and up to four signatures of 96 bytes. A registered plot keeps the plot key.
+        print(f"| {name} | {48 + 4 * 96:,} | {new:,} | {48 + registered:,} |")
+
+    iterations = 2000
+    started = time.perf_counter()
+    result = delay.evaluate((3, 5), iterations, 250)
+    evaluating = time.perf_counter() - started
+    started = time.perf_counter()
+    assert delay.verify((3, 5), result)
+    checking = time.perf_counter() - started
+    print()
+    print(f"Delay function, {iterations:,} iterations in Python: evaluating takes {evaluating / checking:.0f} times as long as checking.")
 
 
 if __name__ == "__main__":

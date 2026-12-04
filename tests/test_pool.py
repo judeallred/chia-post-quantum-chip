@@ -164,3 +164,86 @@ def test_plot_nft_lifecycle(key: ShrincsKey, other_key: ShrincsKey) -> None:
         assert not await is_spent(client, singleton)
 
     simulate(scenario)
+
+
+def test_existing_plot_nft_moves_to_a_shrincs_owner(key: ShrincsKey, other_key: ShrincsKey) -> None:
+    """A plot NFT of today, with a BLS owner key, becomes one with a SHRINCS owner key. Its
+    launcher id and its `p2_singleton` puzzle hash stay, and those are what plots commit to, so
+    the plots keep farming to it."""
+    from chia.pools.pool_puzzles import create_waiting_room_inner_puzzle
+    from chia_rs import AugSchemeMPL, PrivateKey
+    from chia_rs.sized_ints import uint32
+
+    bls_owner = PrivateKey.from_bytes(bytes32(b"\x02" * 32))
+    owner = other_key
+
+    async def scenario(sim: SpendSim, client: SimClient) -> None:
+        genesis = genesis_challenge(sim)
+        reward_prefix = bytes32(sim.defaults.GENESIS_CHALLENGE[:16] + bytes(16))
+
+        wallet_coin = await fund(sim, client, puzzles.p2_shrincs(genesis, key.public_key).get_tree_hash())
+        launcher_coin = Coin(wallet_coin.name(), SINGLETON_LAUNCHER_HASH, uint64(1))
+        launcher_id = launcher_coin.name()
+        p2_singleton = create_p2_singleton_puzzle(SINGLETON_MOD_HASH, launcher_id, DELAY_TIME, DELAY_PUZZLE_HASH)
+        p2_singleton_hash = p2_singleton.get_tree_hash()
+
+        # Today's plot NFT, farming for itself: the standard waiting room puzzle with a BLS owner.
+        self_pooling = create_waiting_room_inner_puzzle(
+            DELAY_PUZZLE_HASH,
+            uint32(0),
+            bls_owner.get_g1(),
+            launcher_id,
+            sim.defaults.GENESIS_CHALLENGE,
+            DELAY_TIME,
+            DELAY_PUZZLE_HASH,
+        )
+        launch_conditions, launcher_spend = launch_conditions_and_coinsol(wallet_coin, self_pooling, [], uint64(1))
+        launch = delegated(
+            [*launch_conditions, CreateCoin(bytes32(b"\x11" * 32), uint64(wallet_coin.amount - 1)).to_program()]
+        )
+        signature = key.sign_with_counter(p2_message(launch, wallet_coin.name(), genesis), 0)
+        wallet_spend = p2_shrincs_spend(wallet_coin, genesis, key.public_key, signature, launch)
+        assert await push(sim, client, [wallet_spend, launcher_spend]) == (SUCCESS, None)
+        singleton = Coin(launcher_id, create_full_puzzle(self_pooling, launcher_id).get_tree_hash(), uint64(1))
+        lineage = Program.to([launcher_coin.parent_coin_info, launcher_coin.amount])
+
+        # The BLS owner key signs once more, to hand the plot NFT to the SHRINCS owner key.
+        waiting_room = puzzles.pq_pool_waiting_room(
+            genesis, POOL_PUZZLE_HASH, p2_singleton_hash, owner.public_key, reward_prefix, RELATIVE_LOCK_HEIGHT
+        )
+        member = puzzles.pq_pool_member(
+            genesis, POOL_PUZZLE_HASH, p2_singleton_hash, owner.public_key, reward_prefix, waiting_room.get_tree_hash()
+        )
+        extra_data = [("p", b"the new pool state")]
+        travel = make_spend(
+            singleton,
+            create_full_puzzle(self_pooling, launcher_id),
+            Program.to([lineage, 1, [1, extra_data, member.get_tree_hash()]]),
+        )
+        handover = AugSchemeMPL.sign(
+            bls_owner,
+            Program.to([member.get_tree_hash(), extra_data]).get_tree_hash()
+            + singleton.name()
+            + sim.defaults.AGG_SIG_ME_ADDITIONAL_DATA,
+        )
+        assert await push(sim, client, [travel], handover) == (SUCCESS, None)
+        lineage = Program.to([singleton.parent_coin_info, self_pooling.get_tree_hash(), 1])
+        singleton = Coin(singleton.name(), create_full_puzzle(member, launcher_id).get_tree_hash(), uint64(1))
+        assert not await is_spent(client, singleton)
+
+        # A reward that's farmed to the same puzzle hash as before is absorbed under the new puzzle.
+        await sim.farm_block(p2_singleton_hash)
+        height = sim.block_height
+        reward = Coin(
+            pool_parent_id(height, sim.defaults.GENESIS_CHALLENGE), p2_singleton_hash, calculate_pool_reward(height)
+        )
+        absorb = make_spend(
+            singleton,
+            create_full_puzzle(member, launcher_id),
+            Program.to([lineage, 1, [reward.amount, height]]),
+        )
+        claim = make_spend(reward, p2_singleton, Program.to([member.get_tree_hash(), reward.name()]))
+        assert await push(sim, client, [absorb, claim]) == (SUCCESS, None)
+        assert [coin.amount for coin in await unspent(client, POOL_PUZZLE_HASH)] == [reward.amount]
+
+    simulate(scenario)

@@ -1,24 +1,27 @@
-# Post-quantum custody for Chia
+# Post-quantum Chia
 
-A draft CHIP, its puzzles and its proofs of concept for holding coins on Chia under
-[SHRINCS](https://github.com/SHRINCS/shrincs-bip) keys, which are hash-based and which a quantum
-computer can't forge. It needs no fork: the puzzles run under today's consensus rules.
+Two draft CHIPs, their puzzles and their proofs of concept for making Chia safe from a quantum
+computer, with [SHRINCS](https://github.com/SHRINCS/shrincs-bip) keys, which are hash-based.
+
+* **Custody** needs no fork: coins, vaults and plot NFTs move to puzzles that run under today's
+  consensus rules.
+* **Consensus** needs a hard fork: farmers sign blocks with SHRINCS keys, and plots with a pool
+  contract carry over without being plotted again. The CHIP also says what has to replace the
+  class group VDF, which nothing is ready to do yet.
 
 > [!CAUTION]
 > This is a draft. SHRINCS is a draft too, and neither it nor the verifier here has had a
 > cryptographic review. Don't hold real funds under these puzzles.
 
-It protects custody, and doesn't make Chia's consensus post-quantum: plot, farmer and pool keys
-stay BLS, and the VDF is unchanged.
-
 ## What's here
 
 | Path | What it is |
 | --- | --- |
-| [`CHIPs/chip-post-quantum-custody.md`](CHIPs/chip-post-quantum-custody.md) | The draft CHIP |
+| [`CHIPs/chip-post-quantum-custody.md`](CHIPs/chip-post-quantum-custody.md) | The custody CHIP: wallets, vaults, plot NFTs |
+| [`CHIPs/chip-post-quantum-consensus.md`](CHIPs/chip-post-quantum-consensus.md) | The consensus CHIP: farming keys, pools, the delay function |
 | [`puzzles`](puzzles) | The puzzles in [Rue](https://rue-lang.com), with their compiled hex and tree hashes |
-| [`poc/pqchip`](poc/pqchip) | Python drivers: key derivation, a signer that keeps its counters, spend builders |
-| [`poc/costs.py`](poc/costs.py) | Measures the size and cost of each spend, for the table in the CHIP |
+| [`poc/pqchip`](poc/pqchip) | Python drivers: key derivation, a signer that keeps its counters, spend builders, a vault, and reference models of the consensus rules |
+| [`poc/costs.py`](poc/costs.py) | Measures the size and cost of each spend and of a block's signature, for the tables in the CHIPs |
 | [`tests`](tests) | Tests, most of which spend coins on chia-blockchain's simulator |
 | [`vendor`](vendor) | The Chialisp verifier and the reference signer, at pinned revisions |
 
@@ -29,12 +32,16 @@ stay BLS, and the VDF is unchanged.
 | `p2_shrincs` | The standard puzzle with a SHRINCS key: the inner puzzle of coins, CATs, NFTs and DIDs |
 | `p2_hybrid` | `p2_shrincs` that needs a BLS signature too, so it's safe if either scheme holds |
 | `shrincs_member` | A SHRINCS key as a member of a vault (CHIP-0043) |
+| `shrincs_m_of_n_member` | M of N SHRINCS keys as one member, which costs a quarter of what separate members do for a 2 of 3 |
+| `shrincs_member_puzzle_assert` | `shrincs_member` that signs for a puzzle hash, for signatures made ahead of time |
 | `pq_pool_member_innerpuz`, `pq_pool_waitingroom_innerpuz` | A plot NFT with a SHRINCS owner key |
+| `farmer_registration` | A BLS farmer key names the SHRINCS key that takes its place (the consensus CHIP) |
 | `shrincs_verify` | The verifier alone, with the interface of `verify.clsp` in chialisp-shrincs |
 
 `shrincs.rue` is the verifier, a port of
 [chialisp-shrincs](https://github.com/bramcohen/chialisp-shrincs), and `pq.rue` is the message that
-a key signs. Clawbacks and DAOs didn't need a puzzle: neither looks at a key.
+a key signs. Clawbacks and DAOs didn't need a puzzle: neither looks at a key. Nor did the rest of
+a vault: its singleton, its restrictions and the coins it holds are the ones in use today.
 
 ## Build and test
 

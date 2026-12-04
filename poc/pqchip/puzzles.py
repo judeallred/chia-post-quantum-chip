@@ -17,8 +17,11 @@ NAMES = [
     "p2_shrincs",
     "p2_hybrid",
     "shrincs_member",
+    "shrincs_member_puzzle_assert",
+    "shrincs_m_of_n_member",
     "pq_pool_member_innerpuz",
     "pq_pool_waitingroom_innerpuz",
+    "farmer_registration",
 ]
 
 
@@ -40,6 +43,18 @@ def p2_hybrid(genesis_challenge: bytes32, bls_public_key: bytes, shrincs_public_
 
 def shrincs_member(genesis_challenge: bytes32, public_key: bytes) -> Program:
     return load("shrincs_member").curry(genesis_challenge, public_key)
+
+
+def shrincs_member_puzzle_assert(genesis_challenge: bytes32, public_key: bytes) -> Program:
+    return load("shrincs_member_puzzle_assert").curry(genesis_challenge, public_key)
+
+
+def shrincs_m_of_n_member(genesis_challenge: bytes32, m: int, public_keys: list[bytes]) -> Program:
+    return load("shrincs_m_of_n_member").curry(genesis_challenge, m, public_keys)
+
+
+def farmer_registration(farmer_public_key: bytes, commitment: bytes32) -> Program:
+    return load("farmer_registration").curry(farmer_public_key, commitment)
 
 
 def pq_pool_member(

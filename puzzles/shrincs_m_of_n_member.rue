@@ -1,0 +1,51 @@
+import project::pq::{DOMAIN_MEMBER, spend_message};
+import project::shrincs::shrincs_verify;
+
+// M of N SHRINCS keys as one member puzzle of a vault (CHIP-0043).
+//
+// The m of n puzzle of CHIP-0043 reveals each member that signs, so M `shrincs_member` puzzles
+// put M copies of the verifier in the spend, and the bytes of the verifier are most of the cost.
+// This member holds every key and reveals the verifier once.
+//
+// `signatures` has one item for each key, in the order of the keys: a signature, or nil for a
+// key that doesn't sign. Each key signs the same message as it would for `shrincs_member`.
+fn main(
+    GENESIS_CHALLENGE: Bytes32,
+    M: Int,
+    PUBLIC_KEYS: List<Bytes>,
+    delegated_puzzle_hash: Bytes32,
+    my_coin_id: Bytes32,
+    signatures: List<Bytes>,
+) -> List<Condition> {
+    let message = spend_message(
+        DOMAIN_MEMBER,
+        delegated_puzzle_hash,
+        my_coin_id,
+        GENESIS_CHALLENGE,
+    );
+
+    assert count_signers(message, PUBLIC_KEYS, signatures) >= M;
+
+    [AssertMyCoinId { coin_id: my_coin_id }]
+}
+
+// How many of the keys signed the message. A signature that doesn't verify fails the spend.
+fn count_signers(message: Bytes32, public_keys: List<Bytes>, signatures: List<Bytes>) -> Int {
+    if public_keys is nil {
+        return 0;
+    }
+
+    if signatures is nil {
+        return 0;
+    }
+
+    let rest = count_signers(message, public_keys.rest, signatures.rest);
+
+    if signatures.first == nil {
+        return rest;
+    }
+
+    assert shrincs_verify(public_keys.first, message, signatures.first);
+
+    rest + 1
+}

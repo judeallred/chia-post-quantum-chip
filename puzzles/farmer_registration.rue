@@ -1,0 +1,10 @@
+// A BLS farmer key names the SHRINCS key that takes its place (the consensus CHIP).
+//
+// Spending a coin with this puzzle is the registration: it takes the signature of the farmer
+// key, which the blockchain checks as it checks every other signature. Nodes read the farmer
+// key and the commitment from the puzzle reveal of the spend. The coin's amount becomes a fee.
+//
+// `COMMITMENT` is `sha256("CHIP-PQ2:farmer" || shrincs_public_key)`.
+fn main(FARMER_PUBLIC_KEY: PublicKey, COMMITMENT: Bytes32) -> List<Condition> {
+    [AggSigMe { public_key: FARMER_PUBLIC_KEY, message: COMMITMENT }]
+}

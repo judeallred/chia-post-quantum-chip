@@ -9,15 +9,15 @@ Status        |
 Category      | Standards Track
 Sub-Category  | Primitive
 Created       | 2026-12-02
-Requires      | [0043](https://github.com/Chia-Network/chips/blob/main/CHIPs/chip-0043.md) (only for the vault member)
+Requires      | [0043](https://github.com/Chia-Network/chips/blob/main/CHIPs/chip-0043.md) (only for the vault members)
 Replaces      | 
 Superseded-By | 
 
 ## Abstract
 
-This CHIP defines a standard way to hold coins on Chia under a key that a quantum computer can't forge. It specifies a puzzle, `p2_shrincs`, that takes the place of the standard puzzle as the inner puzzle of a wallet's coins, CATs, NFTs and DIDs, and that authorizes a spend with a [SHRINCS](https://github.com/SHRINCS/shrincs-bip) signature, which is built from SHA-256 alone. It also specifies a hybrid puzzle that needs a BLS signature as well, a member puzzle for vaults, the two inner puzzles of a plot NFT with a SHRINCS owner key, the message that a key signs, and how keys are derived from a mnemonic. Everything runs under today's consensus rules: no fork is needed.
+This CHIP defines a standard way to hold coins on Chia under a key that a quantum computer can't forge. It specifies a puzzle, `p2_shrincs`, that takes the place of the standard puzzle as the inner puzzle of a wallet's coins, CATs, NFTs and DIDs, and that authorizes a spend with a [SHRINCS](https://github.com/SHRINCS/shrincs-bip) signature, which is built from SHA-256 alone. It also specifies a hybrid puzzle that needs a BLS signature as well, member puzzles that make a vault post-quantum, the two inner puzzles of a plot NFT with a SHRINCS owner key, the message that a key signs, and how keys are derived from a mnemonic. Everything runs under today's consensus rules: no fork is needed.
 
-The CHIP protects custody. It doesn't make Chia's consensus post-quantum: plot, farmer and pool keys stay BLS, and the VDF stays a class group VDF.
+The CHIP protects custody, which includes vaults and who owns a plot NFT. Farming keys and the VDF need a hard fork, and they're the subject of the companion CHIP, [Post-quantum consensus](chip-post-quantum-consensus.md).
 
 ## Motivation
 
@@ -96,6 +96,8 @@ The puzzles are written in [Rue](https://rue-lang.com) 0.13.1 and are in [`puzzl
 | `p2_shrincs` | 3,957 | `e3a07dbc564a9febc41f3a50191ffd7f78f4705c6b4c19b15e09bf0dad853548` |
 | `p2_hybrid` | 4,002 | `ea1106df57fbdefd5af33f7e09fd7e09268bd2f4484e18c556979385d78b398b` |
 | `shrincs_member` | 3,870 | `7cce0b4644c8e01f6a2b6cd2784508b916d6dd3f0d2cbec2d1c94c19e34af693` |
+| `shrincs_member_puzzle_assert` | 3,877 | `11c5c716cd0c617ecf5510df21376f2b25de5ad4f9c24bd1dec4ca49709663d7` |
+| `shrincs_m_of_n_member` | 4,025 | `61e8a753658ef8c37c8d35fa9ef31a42f3f70a7094c1f99062c3c66db32aeec3` |
 | `pq_pool_member_innerpuz` | 4,170 | `8718158ccc31b0b4884180de39a19c74204613eaa709d24bee24b48f19034007` |
 | `pq_pool_waitingroom_innerpuz` | 4,225 | `b576ce4c883ba31fc15ced3bfca35de7f7f0504bf5daae9c32a511076e262613` |
 | `shrincs_verify` (the verifier alone, for testing) | 3,821 | `965d74f7f44e538dfe28ccd60a94b83b083dece9cdc359672243d792a0c2f9c4` |
@@ -124,7 +126,8 @@ message = sha256(domain || payload || coin_id || genesis_challenge)
 | Puzzle | Domain | Payload |
 | --- | --- | --- |
 | `p2_shrincs`, `p2_hybrid` | `CHIP-PQ1:p2` | The tree hash of the delegated puzzle |
-| `shrincs_member` | `CHIP-PQ1:member` | The tree hash of the delegated puzzle, which the vault passes in |
+| `shrincs_member`, `shrincs_m_of_n_member` | `CHIP-PQ1:member` | The tree hash of the delegated puzzle, which the vault passes in |
+| `shrincs_member_puzzle_assert` | `CHIP-PQ1:member-puzzle` | The same, and the message has the coin's puzzle hash where the others have its id |
 | `pq_pool_member_innerpuz` | `CHIP-PQ1:pool-member` | The tree hash of the extra data |
 | `pq_pool_waitingroom_innerpuz` | `CHIP-PQ1:pool-waiting-room` | The tree hash of `(new_puzzle_hash extra_data)` |
 
@@ -157,6 +160,40 @@ Curried arguments: `GENESIS_CHALLENGE`, `PUBLIC_KEY`.
 Arguments from the vault and the solution: `(delegated_puzzle_hash my_coin_id signature)`.
 
 It verifies the signature and returns `((ASSERT_MY_COIN_ID my_coin_id))`.
+
+### `shrincs_member_puzzle_assert`
+
+`shrincs_member` for a signature that's made before the coin exists, like the other `_puzzle_assert` members of CHIP-0043.
+
+Curried arguments: `GENESIS_CHALLENGE`, `PUBLIC_KEY`.
+
+Arguments from the vault and the solution: `(delegated_puzzle_hash my_puzzle_hash signature)`.
+
+The message has `my_puzzle_hash` in the place of the coin's id, and the puzzle returns `((ASSERT_MY_PUZZLEHASH my_puzzle_hash))`. The signature authorizes the delegated puzzle for every coin with that puzzle hash. A vault keeps its puzzle hash from spend to spend, so the delegated puzzle has to prevent the replay itself.
+
+### `shrincs_m_of_n_member`
+
+M of N SHRINCS keys in one member puzzle.
+
+Curried arguments: `GENESIS_CHALLENGE`, `M`, `PUBLIC_KEYS` (a list).
+
+Arguments from the vault and the solution: `(delegated_puzzle_hash my_coin_id signatures)`.
+
+`signatures` has one item for each key, in the order of `PUBLIC_KEYS`: a signature, or nil for a key that doesn't sign. Each key signs the message of `shrincs_member`. The puzzle raises if a signature that's given doesn't verify, or if fewer than `M` are given, and returns `((ASSERT_MY_COIN_ID my_coin_id))`.
+
+A vault SHOULD use this in place of `shrincs_member` puzzles under the m of n puzzle of CHIP-0043. That puzzle reveals every member that signs, and so one copy of the verifier for each. A 2 of 3 spend costs about a quarter as much with this member (see [Costs](#costs)). What it gives up is that the keys that don't sign stay hidden.
+
+### Post-quantum vaults
+
+CHIP-0043 is the standard for vaults. The vault that wallets use is a singleton whose inner puzzle is a CHIP-0043 puzzle; coins that it holds have a `singleton_member` puzzle and are spent by a message from the singleton; and a recovery key is a member under restrictions, which let it move the vault only to a 1 of 2 of the same custody and a new key that has to wait.
+
+Of those parts, only the members that verify a signature depend on a key: BLS, secp256k1, secp256r1, passkey and EIP-712 members, all of which a quantum computer forges. The singleton, the m of n puzzles, `singleton_member`, the message, and the restrictions (`enforce_dpuz_wrappers`, `force_1_of_2_w_restricted_variable`, `timelock`, `prevent_condition_opcode`, `prevent_multiple_create_coins`) contain no key and need no change.
+
+A vault is post-quantum when every path that can spend it ends in members of this CHIP. One other member on any path that can spend alone, or that can meet a threshold with other such members, leaves the vault only as safe as that member. That includes the recovery key.
+
+A vault of today becomes post-quantum by a spend that recreates it with new custody, which its current keys sign. Its launcher id stays the same, and so do the puzzle hashes of the coins that it holds.
+
+Vaults also remove the main operational risk of this CHIP for the keys that matter most. A member key belongs to one device, which is what makes a stateful counter trustworthy.
 
 ### `pq_pool_member_innerpuz` and `pq_pool_waitingroom_innerpuz`
 
@@ -215,6 +252,8 @@ Measured by [`poc/costs.py`](../poc/costs.py) for a spend that creates one coin.
 | `p2_hybrid`, stateful, counter 0 | 4,162 | 635 | 3,702,834 | 64,266,834 | 0.58% | 171 |
 | `p2_hybrid`, stateful, counter 255 | 4,162 | 4,706 | 8,211,400 | 117,627,400 | 1.07% | 93 |
 | `p2_hybrid`, stateless | 4,162 | 5,864 | 24,418,307 | 147,730,307 | 1.34% | 74 |
+| 2 of 3 vault, three `shrincs_member` under the m of n puzzle | 926 | 9,272 | 168,507,873 | 292,683,873 | 2.66% | 37 |
+| 2 of 3 vault, one `shrincs_m_of_n_member` | 4,487 | 1,190 | 7,396,433 | 77,320,433 | 0.70% | 142 |
 
 A first stateful spend costs about 9 times a standard spend, and a stateless one about 20 times. These count a full copy of the puzzle for every spend. In a block, back references let spends share the verifier's bytes, which are about 47 million of each total, so a block of these spends holds more than the last column says. That saving wasn't measured here.
 
@@ -226,8 +265,9 @@ The tests are in [`tests`](../tests), and run with `pytest`. Those that spend co
 | --- | --- |
 | `test_shrincs_verifier.py` | The Rue verifier and the Chialisp verifier agree on the 18 valid vectors of chialisp-shrincs, on its 2 rejected vectors, and on 20 mutations of each valid vector |
 | `test_p2_shrincs.py` | Stateful and stateless spends; counters are never reused across restarts; a signature is rejected for another delegated puzzle, coin, network or key; signed conditions tie spends together; `p2_hybrid` needs both signatures |
-| `test_vault.py` | A 2 of 3 vault of SHRINCS members under the unchanged vault puzzles |
-| `test_pool.py` | A plot NFT launched from a `p2_shrincs` coin: it absorbs rewards, leaves for the waiting room, waits out the lock, and joins another pool, and can't do so without the owner's signature |
+| `test_vault.py` | A 2 of 3 of `shrincs_member` puzzles under the unchanged m of n puzzle |
+| `test_pq_vault.py` | A vault as wallets use them, with SHRINCS keys only: a singleton launched with a 2 of 3 `shrincs_m_of_n_member` and a restricted recovery key; a coin of the vault spent by its message; one key, or a key that isn't a member, refused; the recovery key refused when it pays itself or sends a message; a recovery started, cancelled by the custody keys, started again and finished after the wait, and not before; `shrincs_member_puzzle_assert` |
+| `test_pool.py` | A plot NFT launched from a `p2_shrincs` coin: it absorbs rewards, leaves for the waiting room, waits out the lock, and joins another pool, and can't do so without the owner's signature. A plot NFT of today, with a BLS owner key, moves to a SHRINCS owner key and keeps absorbing rewards at its unchanged puzzle hash |
 | `test_composition.py` | A CAT issued, sent and spent with `p2_shrincs` inner puzzles; a clawback between two `p2_shrincs` wallets, clawed back and claimed |
 | `test_keys.py` | The derivation vectors above |
 
@@ -247,10 +287,10 @@ The drivers aren't a wallet. The signer is the reference implementation of a dra
 
 It protects coins held under its puzzles from an attacker who can forge BLS, secp256k1 and secp256r1 signatures. It doesn't protect:
 
-* **Consensus.** Plot, farmer and pool keys are BLS, so the same attacker could sign blocks with other farmers' plots. The VDF is a class group VDF, which a quantum computer also breaks. Those need consensus changes and are out of scope.
+* **Consensus.** Plot and farmer keys are BLS, so the same attacker could sign a different foliage for a block that another farmer won. The VDF is a class group VDF, which a quantum computer also breaks. Those need a hard fork, and are covered by the [consensus CHIP](chip-post-quantum-consensus.md).
 * **Coins under other puzzles**, including every coin that exists today.
 * **Farming rewards before they're absorbed**, to the extent that winning a block depends on BLS keys. A plot NFT with a SHRINCS owner key protects who can move the plot NFT between pools, and nothing else.
-* **Authentication to a pool**, which uses a BLS key outside the blockchain.
+* **Authentication to a pool**, which uses a BLS key outside the blockchain. The consensus CHIP says what the pool protocol needs.
 
 ### The verifier and the scheme are unaudited
 
