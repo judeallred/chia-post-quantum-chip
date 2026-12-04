@@ -1,7 +1,7 @@
 import project::pool::{Truths, absorb_pool_reward, pool_reward_id};
-import project::pq::{DOMAIN_POOL_WAITING_ROOM, is_authorized};
+import project::pq::{DOMAIN_POOL_WAITING_ROOM, Verifier, is_authorized};
 
-// `pool_waitingroom_innerpuz` with a SHRINCS owner key: the inner puzzle of a plot NFT that's
+// `pool_waitingroom_innerpuz` with a hash-based owner key: the inner puzzle of a plot NFT that's
 // leaving a pool.
 //
 // When `spend_type` is nil it absorbs a pool reward, where `p1` is the amount of the reward and
@@ -9,6 +9,7 @@ import project::pq::{DOMAIN_POOL_WAITING_ROOM, is_authorized};
 // the extra data and `p2` is the puzzle hash to leave for, which the owner signs together with
 // `signature`.
 fn main(
+    VERIFIER: Verifier,
     GENESIS_CHALLENGE: Bytes32,
     POOL_PUZZLE_HASH: Bytes32,
     P2_SINGLETON_PUZZLE_HASH: Bytes32,
@@ -19,7 +20,7 @@ fn main(
     spend_type: Int,
     p1: Any,
     p2: Any,
-    signature: Bytes,
+    signature: Any,
 ) -> List<Condition> {
     if spend_type == 0 {
         let reward_amount = unchecked_cast::<Int>(p1);
@@ -39,6 +40,7 @@ fn main(
     let new_puzzle_hash = unchecked_cast::<Bytes32>(p2);
 
     assert is_authorized(
+        VERIFIER,
         DOMAIN_POOL_WAITING_ROOM,
         GENESIS_CHALLENGE,
         OWNER_PUBLIC_KEY,

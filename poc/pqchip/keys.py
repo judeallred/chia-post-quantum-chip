@@ -1,5 +1,5 @@
-"""SHRINCS keys for the proofs of concept: the derivation that the CHIP proposes, and a signer
-that keeps the counter of the stateful path.
+"""Keys for the proofs of concept: the derivation that the CHIP proposes, and a SHRINCS signer that
+keeps the counter of the stateful path. SPHINCS- keys are in `pqchip.sphincs_minus`.
 
 Signing is done by the reference implementation of the SHRINCS BIP draft, which is demonstration
 code. It's loaded from `vendor/shrincs-bip`, after checking its hash."""
@@ -17,8 +17,10 @@ from functools import cache
 from pathlib import Path
 from types import ModuleType
 
+from chia.types.blockchain_format.program import Program
 from chia_rs.sized_bytes import bytes32
 
+from pqchip import puzzles
 from pqchip.puzzles import ROOT
 
 REFERENCE = ROOT / "vendor" / "shrincs-bip" / "shrincs.py"
@@ -29,7 +31,9 @@ DOMAIN_MEMBER = b"CHIP-PQ1:member"
 DOMAIN_POOL_MEMBER = b"CHIP-PQ1:pool-member"
 DOMAIN_POOL_WAITING_ROOM = b"CHIP-PQ1:pool-waiting-room"
 
+# The label of each profile's key derivation.
 DERIVATION_KEY = b"CHIP-PQ1 SHRINCS seed"
+SPHINCS_MINUS_DERIVATION_KEY = b"CHIP-PQ1 SPHINCS- seed"
 
 # The stateful tree of every key: unbalanced, with a depth of 255. It has 256 one-time keys, and
 # the signature of counter `n` is `548 + 16 * n` bytes.
@@ -47,11 +51,16 @@ def reference() -> ModuleType:
     return module
 
 
-def derive_seed(master_seed: bytes, account: int, index: int) -> bytes:
-    """The 48 byte SHRINCS seed of an address. Every derivation is hardened, as there's no way to
-    derive a hash-based public key from another public key."""
+def derive_profile_seed(label: bytes, master_seed: bytes, account: int, index: int) -> bytes:
+    """The 64 bytes that a profile makes the key of an address from. Every derivation is hardened,
+    as there's no way to derive a hash-based public key from another public key."""
     data = master_seed + account.to_bytes(4, "big") + index.to_bytes(4, "big")
-    return hmac.new(DERIVATION_KEY, data, hashlib.sha512).digest()[:48]
+    return hmac.new(label, data, hashlib.sha512).digest()
+
+
+def derive_seed(master_seed: bytes, account: int, index: int) -> bytes:
+    """The 48 byte SHRINCS seed of an address."""
+    return derive_profile_seed(DERIVATION_KEY, master_seed, account, index)[:48]
 
 
 def spend_message(domain: bytes, payload: bytes32, coin_id: bytes32, genesis_challenge: bytes32) -> bytes32:
@@ -84,6 +93,10 @@ class CounterStore:
 class ShrincsKey:
     secret_key: bytes = field(repr=False)
     public_key: bytes
+
+    @property
+    def verifier(self) -> Program:
+        return puzzles.shrincs_verifier()
 
     @classmethod
     def from_seed(cls, seed: bytes) -> ShrincsKey:

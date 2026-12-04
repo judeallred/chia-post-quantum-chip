@@ -24,7 +24,7 @@ from conftest import delegated, fund, genesis_challenge, is_spent, push, simulat
 
 from pqchip import puzzles
 from pqchip.keys import DOMAIN_POOL_MEMBER, DOMAIN_POOL_WAITING_ROOM, ShrincsKey, spend_message
-from pqchip.spend import p2_message, p2_shrincs_spend
+from pqchip.spend import p2_message, p2_spend
 
 POOL_PUZZLE_HASH = bytes32(b"\x44" * 32)
 DELAY_PUZZLE_HASH = bytes32(b"\x55" * 32)
@@ -41,8 +41,8 @@ def test_plot_nft_lifecycle(key: ShrincsKey, other_key: ShrincsKey) -> None:
         genesis = genesis_challenge(sim)
         reward_prefix = bytes32(sim.defaults.GENESIS_CHALLENGE[:16] + bytes(16))
 
-        # The wallet's coin, which launches the plot NFT, is a `p2_shrincs` coin.
-        wallet_coin = await fund(sim, client, puzzles.p2_shrincs(genesis, key.public_key).get_tree_hash())
+        # The wallet's coin, which launches the plot NFT, is a `p2_pq` coin.
+        wallet_coin = await fund(sim, client, puzzles.p2_pq(key.verifier, genesis, key.public_key).get_tree_hash())
         launcher_coin = Coin(wallet_coin.name(), SINGLETON_LAUNCHER_HASH, uint64(1))
         launcher_id = launcher_coin.name()
 
@@ -50,9 +50,16 @@ def test_plot_nft_lifecycle(key: ShrincsKey, other_key: ShrincsKey) -> None:
         p2_singleton_hash = p2_singleton.get_tree_hash()
 
         waiting_room = puzzles.pq_pool_waiting_room(
-            genesis, POOL_PUZZLE_HASH, p2_singleton_hash, owner.public_key, reward_prefix, RELATIVE_LOCK_HEIGHT
+            owner.verifier,
+            genesis,
+            POOL_PUZZLE_HASH,
+            p2_singleton_hash,
+            owner.public_key,
+            reward_prefix,
+            RELATIVE_LOCK_HEIGHT,
         )
         member = puzzles.pq_pool_member(
+            owner.verifier,
             genesis,
             POOL_PUZZLE_HASH,
             p2_singleton_hash,
@@ -71,7 +78,7 @@ def test_plot_nft_lifecycle(key: ShrincsKey, other_key: ShrincsKey) -> None:
             ]
         )
         signature = key.sign_with_counter(p2_message(launch, wallet_coin.name(), genesis), 0)
-        wallet_spend = p2_shrincs_spend(wallet_coin, genesis, key.public_key, signature, launch)
+        wallet_spend = p2_spend(wallet_coin, key.verifier, genesis, key.public_key, signature, launch)
         assert await push(sim, client, [wallet_spend, launcher_spend]) == (SUCCESS, None)
 
         singleton = Coin(launcher_id, create_full_puzzle(member, launcher_id).get_tree_hash(), uint64(1))
@@ -133,6 +140,7 @@ def test_plot_nft_lifecycle(key: ShrincsKey, other_key: ShrincsKey) -> None:
 
         # Leaving the waiting room takes the owner's signature of the destination, and the wait.
         destination = puzzles.pq_pool_member(
+            owner.verifier,
             genesis,
             bytes32(b"\x99" * 32),
             p2_singleton_hash,

@@ -14,6 +14,7 @@ from chia_rs.sized_bytes import bytes32
 
 from pqchip import puzzles
 from pqchip.keys import DOMAIN_MEMBER, ShrincsKey, derive_seed, spend_message
+from pqchip.sphincs_minus import SphincsMinusKey
 from pqchip.spend import p2_message, p2_solution
 
 BLOCK_COST = 11_000_000_000
@@ -39,6 +40,7 @@ def row(name: str, puzzle: Program, solution: Program, conditions_cost: int) -> 
 def main() -> None:
     master_seed = hashlib.sha512(b"chia-post-quantum-chip cost measurements").digest()
     key = ShrincsKey.from_seed(derive_seed(master_seed, 0, 0))
+    sphincs_key = SphincsMinusKey.derive(master_seed, 0, 0)
     bls_public_key = bytes(PrivateKey.from_bytes(bytes32(b"\x01" * 32)).get_g1())
 
     delegated_puzzle = Program.to((1, [[51, bytes32(b"\x11" * 32), 1_000_000]]))
@@ -48,6 +50,7 @@ def main() -> None:
         "stateful, counter 255": key.sign_with_counter(message, 255),
         "stateless": key.sign_stateless(message),
     }
+    sphincs_signature = sphincs_key.sign(message)
 
     print("| Spend | Puzzle bytes | Solution bytes | Execution cost | Total cost | Share of a block | Spends in a block |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
@@ -58,17 +61,25 @@ def main() -> None:
     for name, signature in signatures.items():
         print(
             row(
-                f"`p2_shrincs`, {name}",
-                puzzles.p2_shrincs(GENESIS, key.public_key),
+                f"`p2_pq`, SHRINCS, {name}",
+                puzzles.p2_pq(key.verifier, GENESIS, key.public_key),
                 p2_solution(COIN_ID, signature, delegated_puzzle),
                 CREATE_COIN_COST,
             )
         )
+    print(
+        row(
+            "`p2_pq`, SPHINCS-",
+            puzzles.p2_pq(sphincs_key.verifier, GENESIS, sphincs_key.public_key),
+            p2_solution(COIN_ID, sphincs_signature, delegated_puzzle),
+            CREATE_COIN_COST,
+        )
+    )
     for name, signature in signatures.items():
         print(
             row(
-                f"`p2_hybrid`, {name}",
-                puzzles.p2_hybrid(GENESIS, bls_public_key, key.public_key),
+                f"`p2_hybrid`, SHRINCS, {name}",
+                puzzles.p2_hybrid(key.verifier, GENESIS, bls_public_key, key.public_key),
                 p2_solution(COIN_ID, signature, delegated_puzzle),
                 CREATE_COIN_COST + AGG_SIG_COST,
             )
@@ -77,9 +88,17 @@ def main() -> None:
     member_message = spend_message(DOMAIN_MEMBER, delegated_puzzle.get_tree_hash(), COIN_ID, GENESIS)
     print(
         row(
-            "`shrincs_member` alone, stateful, counter 0",
-            puzzles.shrincs_member(GENESIS, key.public_key),
+            "`pq_member` alone, SHRINCS, stateful, counter 0",
+            puzzles.pq_member(key.verifier, GENESIS, key.public_key),
             Program.to([delegated_puzzle.get_tree_hash(), COIN_ID, key.sign_with_counter(member_message, 0)]),
+            0,
+        )
+    )
+    print(
+        row(
+            "`pq_member` alone, SPHINCS-",
+            puzzles.pq_member(sphincs_key.verifier, GENESIS, sphincs_key.public_key),
+            Program.to([delegated_puzzle.get_tree_hash(), COIN_ID, sphincs_key.sign(member_message)]),
             0,
         )
     )
@@ -90,6 +109,12 @@ def main() -> None:
     for name in puzzles.NAMES:
         program = puzzles.load(name)
         print(f"| `{name}` | {len(bytes(program)):,} | `{program.get_tree_hash().hex()}` |")
+
+    print()
+    print("| Profile verifier | Bytes | Tree hash |")
+    print("| --- | ---: | --- |")
+    for name, program in (("SHRINCS", key.verifier), ("SPHINCS-", sphincs_key.verifier)):
+        print(f"| {name} | {len(bytes(program)):,} | `{program.get_tree_hash().hex()}` |")
 
 
 if __name__ == "__main__":

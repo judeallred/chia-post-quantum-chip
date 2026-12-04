@@ -1,4 +1,4 @@
-"""`p2_shrincs` under the puzzles that wrap a wallet's inner puzzle, none of which are changed:
+"""`p2_pq` under the puzzles that wrap a wallet's inner puzzle, none of which are changed:
 a CAT, and a clawback."""
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from conftest import delegated, fund, genesis_challenge, is_spent, push, simulat
 
 from pqchip import puzzles
 from pqchip.keys import ShrincsKey
-from pqchip.spend import p2_message, p2_shrincs_spend, p2_solution
+from pqchip.spend import p2_message, p2_spend, p2_solution
 
 SUCCESS = MempoolInclusionStatus.SUCCESS
 CAT_AMOUNT = uint64(1000)
@@ -35,8 +35,8 @@ TIMELOCK = uint64(3600)
 def test_cat_with_shrincs_inner_puzzles(key: ShrincsKey, other_key: ShrincsKey) -> None:
     async def scenario(sim: SpendSim, client: SimClient) -> None:
         genesis = genesis_challenge(sim)
-        minter = puzzles.p2_shrincs(genesis, key.public_key)
-        receiver = puzzles.p2_shrincs(genesis, other_key.public_key)
+        minter = puzzles.p2_pq(key.verifier, genesis, key.public_key)
+        receiver = puzzles.p2_pq(other_key.verifier, genesis, other_key.public_key)
 
         def signed(signer: ShrincsKey, counter: int, coin: Coin, conditions: list) -> Program:
             delegated_puzzle = delegated(conditions)
@@ -122,8 +122,8 @@ def test_clawback_between_shrincs_wallets(key: ShrincsKey, other_key: ShrincsKey
 
     async def scenario(sim: SpendSim, client: SimClient) -> None:
         genesis = genesis_challenge(sim)
-        sender = puzzles.p2_shrincs(genesis, key.public_key)
-        recipient = puzzles.p2_shrincs(genesis, other_key.public_key)
+        sender = puzzles.p2_pq(key.verifier, genesis, key.public_key)
+        recipient = puzzles.p2_pq(other_key.verifier, genesis, other_key.public_key)
         clawback = create_merkle_puzzle(TIMELOCK, sender.get_tree_hash(), recipient.get_tree_hash())
 
         def spend(coin: Coin, signer: ShrincsKey, counter: int, inner_puzzle: Program, to: bytes32) -> list:

@@ -15,6 +15,7 @@ from chia_rs import Coin, CoinSpend, G2Element, SpendBundle
 from chia_rs.sized_bytes import bytes32
 
 from pqchip.keys import CounterStore, ShrincsKey
+from pqchip.sphincs_minus import SphincsMinusKey
 
 MASTER_SEED = hashlib.sha512(b"chia-post-quantum-chip test seed, which is public").digest()
 
@@ -85,6 +86,11 @@ def key() -> ShrincsKey:
 @pytest.fixture(scope="session")
 def other_key() -> ShrincsKey:
     return ShrincsKey.derive(MASTER_SEED, 0, 1)
+
+
+@pytest.fixture(scope="session")
+def sphincs_key() -> SphincsMinusKey:
+    return SphincsMinusKey.derive(MASTER_SEED, 0, 0)
 
 
 @pytest.fixture
