@@ -1,6 +1,6 @@
 """A post-quantum vault on a simulated blockchain: the vault that's in use today (a singleton
 with a CHIP-0043 inner puzzle, coins that it spends by message, and a recovery key that has to
-wait), with SHRINCS keys as its only members."""
+wait), with hash-based keys as its only members."""
 
 from __future__ import annotations
 
@@ -17,12 +17,12 @@ from conftest import MASTER_SEED, delegated, fund, genesis_challenge, is_spent, 
 
 from pqchip import puzzles
 from pqchip.keys import DOMAIN_MEMBER_PUZZLE, ShrincsKey, spend_message
-from pqchip.spend import member_message, p2_message, p2_shrincs_spend
+from pqchip.spend import member_message, p2_message, p2_spend
 from pqchip.vault import (
     SEND_MESSAGE,
-    ShrincsMember,
-    ShrincsMemberPuzzleAssert,
-    ShrincsMofNMember,
+    PqMember,
+    PqMemberPuzzleAssert,
+    PqMofNMember,
     Vault,
     one_of_two,
     recovery_restriction,
@@ -61,13 +61,13 @@ def test_vault_lifecycle(key: ShrincsKey, other_key: ShrincsKey) -> None:
         genesis = genesis_challenge(sim)
 
         # The vault: 2 of 3 keys spend it, or a recovery key takes it over after a wait.
-        custody_member = ShrincsMofNMember(
-            genesis_challenge=genesis, m=2, public_keys=[k.public_key for k in custody_keys]
+        custody_member = PqMofNMember(
+            verifier=key.verifier, genesis_challenge=genesis, m=2, public_keys=[k.public_key for k in custody_keys]
         )
         custody = restricted([], custody_member)
         recovery = restricted(
             [recovery_restriction(custody, RECOVERY_SECONDS)],
-            ShrincsMember(genesis_challenge=genesis, public_key=recovery_key.public_key),
+            PqMember(verifier=key.verifier, genesis_challenge=genesis, public_key=recovery_key.public_key),
         )
         top = one_of_two(custody, recovery)
 
@@ -78,8 +78,8 @@ def test_vault_lifecycle(key: ShrincsKey, other_key: ShrincsKey) -> None:
                 vault.custody, custody, custody_member.solve(vault.coin.name(), signatures), nil_solution(puzzle)
             )
 
-        # Launch it from a `p2_shrincs` coin.
-        wallet_coin = await fund(sim, client, puzzles.p2_shrincs(genesis, key.public_key).get_tree_hash())
+        # Launch it from a `p2_pq` coin.
+        wallet_coin = await fund(sim, client, puzzles.p2_pq(key.verifier, genesis, key.public_key).get_tree_hash())
         launcher_coin = Coin(wallet_coin.name(), SINGLETON_LAUNCHER_HASH, uint64(1))
         launch_conditions, launcher_spend = launch_conditions_and_coinsol(
             wallet_coin, top.puzzle_reveal(), [], uint64(1)
@@ -87,8 +87,8 @@ def test_vault_lifecycle(key: ShrincsKey, other_key: ShrincsKey) -> None:
         launch = delegated(
             [*launch_conditions, CreateCoin(bytes32(b"\x11" * 32), uint64(wallet_coin.amount - 1)).to_program()]
         )
-        wallet_spend = p2_shrincs_spend(
-            wallet_coin, genesis, key.public_key, sign(key, p2_message(launch, wallet_coin.name(), genesis)), launch
+        wallet_spend = p2_spend(
+            wallet_coin, key.verifier, genesis, key.public_key, sign(key, p2_message(launch, wallet_coin.name(), genesis)), launch
         )
         assert await push(sim, client, [wallet_spend, launcher_spend]) == (SUCCESS, None)
         vault = Vault.launched(launcher_coin, top)
@@ -115,7 +115,7 @@ def test_vault_lifecycle(key: ShrincsKey, other_key: ShrincsKey) -> None:
 
         # The recovery key can only move the vault to the same custody or an heir that waits.
         heir = restricted(
-            [timelocked(RECOVERY_SECONDS)], ShrincsMember(genesis_challenge=genesis, public_key=heir_key.public_key)
+            [timelocked(RECOVERY_SECONDS)], PqMember(verifier=key.verifier, genesis_challenge=genesis, public_key=heir_key.public_key)
         )
         heir_member_hash = heir.puzzle.puzzle_hash(0)
         recovering = one_of_two(custody, heir)
@@ -149,7 +149,7 @@ def test_vault_lifecycle(key: ShrincsKey, other_key: ShrincsKey) -> None:
 
         # The heir's key takes the vault when the wait is over, and not before.
         heir_restriction = heir.restrictions[0]
-        final = restricted([], ShrincsMember(genesis_challenge=genesis, public_key=heir_key.public_key))
+        final = restricted([], PqMember(verifier=key.verifier, genesis_challenge=genesis, public_key=heir_key.public_key))
 
         def heir_solution() -> Program:
             inner = delegated(
@@ -203,7 +203,7 @@ def test_vault_lifecycle(key: ShrincsKey, other_key: ShrincsKey) -> None:
 def test_member_puzzle_assert(key: ShrincsKey, other_key: ShrincsKey) -> None:
     async def scenario(sim: SpendSim, client: SimClient) -> None:
         genesis = genesis_challenge(sim)
-        member = ShrincsMemberPuzzleAssert(genesis_challenge=genesis, public_key=key.public_key)
+        member = PqMemberPuzzleAssert(verifier=key.verifier, genesis_challenge=genesis, public_key=key.public_key)
         puzzle = restricted([], member)
         coin = await fund(sim, client, puzzle.puzzle_hash())
         pay = delegated([CreateCoin(DESTINATION, uint64(coin.amount)).to_program()])
@@ -216,7 +216,7 @@ def test_member_puzzle_assert(key: ShrincsKey, other_key: ShrincsKey) -> None:
             return [make_spend(coin, puzzle.puzzle_reveal(), solution)]
 
         assert (await push(sim, client, spend(other_key.sign_with_counter(message, 0))))[0] == FAILED
-        # A signature for the coin's id, which `shrincs_member` takes, isn't one for its puzzle hash.
+        # A signature for the coin's id, which `pq_member` takes, isn't one for its puzzle hash.
         for_coin = key.sign_with_counter(member_message(pay.get_tree_hash(), coin.name(), genesis), 0)
         assert (await push(sim, client, spend(for_coin, coin.name())))[0] == FAILED
         assert await push(sim, client, spend(key.sign_with_counter(message, 1))) == (SUCCESS, None)

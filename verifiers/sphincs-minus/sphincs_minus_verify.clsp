@@ -1,0 +1,20 @@
+; The verifier of the SPHINCS- profile: the SPHINCS- (C13) verifier of
+; emlowe/chialisp-sphincs-minus, run inside a softfork guard.
+;
+; The SPHINCS- verifier hashes with keccak256 (CHIP-0036), which today's
+; consensus rules allow only inside the guard, with extension 1. The guard needs
+; the exact cost of what it runs, declared in advance, so the signature argument
+; is a pair: (COST . signature). COST is the cost of running verify.clsp on the
+; public key, message and signature, plus 140 for entering the guard. A wallet
+; gets it by running the verifier when it signs. From hard fork 2 the declared
+; cost of extensions 0 and 1 is ignored, and COST can be anything.
+;
+; Like every verifier of this CHIP, it returns nil when the signature is valid
+; and raises otherwise, including when COST is wrong.
+(mod (PUBLIC_KEY MESSAGE SIGNATURE)
+  (include *standard-cl-26*)
+
+  (compile-file VERIFIER "verify.clsp")
+
+  (softfork (f SIGNATURE) 1 VERIFIER (list PUBLIC_KEY MESSAGE (r SIGNATURE)))
+)

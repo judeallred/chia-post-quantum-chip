@@ -1,4 +1,4 @@
-"""A post-quantum vault: a singleton whose inner puzzle is a CHIP-0043 (MIPS) puzzle with SHRINCS
+"""A post-quantum vault: a singleton whose inner puzzle is a CHIP-0043 (MIPS) puzzle with hash-based
 keys as its members.
 
 Everything here but the members is the vault that's in use today: the singleton, the puzzles of
@@ -34,6 +34,7 @@ from chia_rs.sized_bytes import bytes32
 from chia_rs.sized_ints import uint64
 
 from pqchip import puzzles
+from pqchip.spend import Signature
 
 ADD_DPUZ_WRAPPER = Program.from_bytes(puzzle_mods.ADD_DPUZ_WRAPPER)
 ENFORCE_DPUZ_WRAPPERS = Program.from_bytes(puzzle_mods.ENFORCE_DPUZ_WRAPPERS)
@@ -49,13 +50,14 @@ RECEIVE_MESSAGE = 67
 MESSAGE_MODE = 0x17
 
 
-# The members of this CHIP
+# The members of this CHIP. Each takes the verifier of its profile.
 
 
 @dataclass(kw_only=True, frozen=True)
-class ShrincsMember:
-    """One SHRINCS key, which signs for the coin's id."""
+class PqMember:
+    """One hash-based key, which signs for the coin's id."""
 
+    verifier: Program
     genesis_challenge: bytes32
     public_key: bytes
 
@@ -63,19 +65,20 @@ class ShrincsMember:
         return Program.to(0)
 
     def puzzle(self, nonce: int) -> Program:
-        return puzzles.shrincs_member(self.genesis_challenge, self.public_key)
+        return puzzles.pq_member(self.verifier, self.genesis_challenge, self.public_key)
 
     def puzzle_hash(self, nonce: int) -> bytes32:
         return self.puzzle(nonce).get_tree_hash()
 
-    def solve(self, coin_id: bytes32, signature: bytes) -> Program:
+    def solve(self, coin_id: bytes32, signature: Signature) -> Program:
         return Program.to([coin_id, signature])
 
 
 @dataclass(kw_only=True, frozen=True)
-class ShrincsMemberPuzzleAssert:
-    """One SHRINCS key, which signs for the coin's puzzle hash."""
+class PqMemberPuzzleAssert:
+    """One hash-based key, which signs for the coin's puzzle hash."""
 
+    verifier: Program
     genesis_challenge: bytes32
     public_key: bytes
 
@@ -83,19 +86,20 @@ class ShrincsMemberPuzzleAssert:
         return Program.to(0)
 
     def puzzle(self, nonce: int) -> Program:
-        return puzzles.shrincs_member_puzzle_assert(self.genesis_challenge, self.public_key)
+        return puzzles.pq_member_puzzle_assert(self.verifier, self.genesis_challenge, self.public_key)
 
     def puzzle_hash(self, nonce: int) -> bytes32:
         return self.puzzle(nonce).get_tree_hash()
 
-    def solve(self, puzzle_hash: bytes32, signature: bytes) -> Program:
+    def solve(self, puzzle_hash: bytes32, signature: Signature) -> Program:
         return Program.to([puzzle_hash, signature])
 
 
 @dataclass(kw_only=True, frozen=True)
-class ShrincsMofNMember:
-    """M of N SHRINCS keys in one member, with one copy of the verifier."""
+class PqMofNMember:
+    """M of N keys of one profile in one member, with one copy of the verifier."""
 
+    verifier: Program
     genesis_challenge: bytes32
     m: int
     public_keys: list[bytes]
@@ -104,12 +108,12 @@ class ShrincsMofNMember:
         return Program.to(0)
 
     def puzzle(self, nonce: int) -> Program:
-        return puzzles.shrincs_m_of_n_member(self.genesis_challenge, self.m, self.public_keys)
+        return puzzles.pq_m_of_n_member(self.verifier, self.genesis_challenge, self.m, self.public_keys)
 
     def puzzle_hash(self, nonce: int) -> bytes32:
         return self.puzzle(nonce).get_tree_hash()
 
-    def solve(self, coin_id: bytes32, signatures: dict[int, bytes]) -> Program:
+    def solve(self, coin_id: bytes32, signatures: dict[int, Signature]) -> Program:
         """`signatures` maps the index of a key to its signature."""
         return Program.to([coin_id, [signatures.get(index, b"") for index in range(len(self.public_keys))]])
 

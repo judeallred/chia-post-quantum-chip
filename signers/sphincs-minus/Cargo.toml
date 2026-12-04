@@ -1,0 +1,16 @@
+[package]
+name = "sphincs-minus-signer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Signs for the SPHINCS- profile of the CHIP, from a derived 32 byte seed"
+
+[dependencies]
+# nconsigny/SPHINCS- signer-wasm, the upstream C13 signer, pinned.
+sphincs-c13-signer = { git = "https://github.com/nconsigny/SPHINCS-", rev = "55b2f3e25d8d7cc0df33ccdb13becca1a168b26f" }
+hex = "0.4"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true

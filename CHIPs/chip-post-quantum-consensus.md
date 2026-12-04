@@ -298,7 +298,7 @@ The registered plot's proof is for a registry of a million farmer keys. At 4,608
 | `test_registered_plot` | Registrations are made by spending `farmer_registration` coins on chia-blockchain's simulator: one takes the farmer key's signature, and the first one counts. A block of a registered plot is valid, and isn't with another farmer's registration, another SHRINCS key, or an unregistered plot |
 | `test_delay_function_has_one_output_and_is_quick_to_check` | The delay function's model rejects every output and checkpoint but the right ones, and checks in a fraction of the time it evaluates |
 
-[`tests/test_pool.py`](../tests/test_pool.py) has `test_existing_plot_nft_moves_to_a_shrincs_owner`: a plot NFT with a BLS owner key moves to a SHRINCS owner key, and a reward farmed to its unchanged puzzle hash is absorbed.
+[`tests/test_pool.py`](../tests/test_pool.py) has `test_existing_plot_nft_moves_to_a_hash_based_owner`: a plot NFT with a BLS owner key moves to a SHRINCS owner key, and a reward farmed to its unchanged puzzle hash is absorbed.
 
 ## Reference Implementation
 

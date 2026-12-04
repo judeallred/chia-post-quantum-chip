@@ -1,20 +1,20 @@
-import project::pq::{DOMAIN_MEMBER_PUZZLE, spend_message};
-import project::shrincs::shrincs_verify;
+import project::pq::{DOMAIN_MEMBER_PUZZLE, Verifier, spend_message};
 
-// `shrincs_member` for a signature that is made before the coin exists, like the other
+// `pq_member` for a signature that is made before the coin exists, like the other
 // `_puzzle_assert` members of CHIP-0043. The key signs the coin's puzzle hash in place of its id.
 //
 // The signature authorizes the delegated puzzle for every coin with this puzzle hash, including
 // later ones. A vault keeps its puzzle hash from spend to spend, so the delegated puzzle has to
 // stop the replay itself, such as by asserting a coin id or a time that passes.
 fn main(
+    VERIFIER: Verifier,
     GENESIS_CHALLENGE: Bytes32,
     PUBLIC_KEY: Bytes,
     delegated_puzzle_hash: Bytes32,
     my_puzzle_hash: Bytes32,
-    signature: Bytes,
+    signature: Any,
 ) -> List<Condition> {
-    assert shrincs_verify(
+    assert VERIFIER(
         PUBLIC_KEY,
         spend_message(
             DOMAIN_MEMBER_PUZZLE,
@@ -23,7 +23,7 @@ fn main(
             GENESIS_CHALLENGE,
         ),
         signature,
-    );
+    ) is nil;
 
     [AssertMyPuzzleHash { puzzle_hash: my_puzzle_hash }]
 }
