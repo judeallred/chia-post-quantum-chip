@@ -1,4 +1,4 @@
-CHIP Number   | 
+CHIP Number   | < Creator must leave this blank. Editor will assign a number.>
 :-------------|:----
 Title         | Post-quantum custody with hash-based signatures
 Description   | Puzzles, a verifier interface, two signature profiles and a key derivation that let wallets hold coins under hash-based keys, with no consensus change.
